@@ -51,7 +51,7 @@ resource "google_cloud_run_service" "backend" {
         image = "gcr.io/${var.project_id}/dynasty-tracker-backend:${var.image_tag}"
 
         ports {
-          container_port = 3001
+          container_port = 8080
         }
 
         resources {
@@ -64,11 +64,6 @@ resource "google_cloud_run_service" "backend" {
         env {
           name  = "NODE_ENV"
           value = "production"
-        }
-
-        env {
-          name  = "PORT"
-          value = "3001"
         }
       }
 
@@ -111,7 +106,7 @@ resource "google_cloud_run_service" "frontend" {
         image = "gcr.io/${var.project_id}/dynasty-tracker-frontend:${var.image_tag}"
 
         ports {
-          container_port = 80
+          container_port = 8080
         }
 
         resources {
@@ -196,6 +191,20 @@ resource "google_compute_global_address" "frontend_ip" {
   depends_on = [google_project_service.compute_api]
 }
 
+# SSL Certificate for custom domain
+resource "google_compute_managed_ssl_certificate" "frontend_ssl" {
+  name = "dynasty-tracker-ssl-cert"
+
+  managed {
+    domains = [
+      var.domain_name,
+      "www.${var.domain_name}"
+    ]
+  }
+
+  depends_on = [google_project_service.compute_api]
+}
+
 # Create serverless NEG for frontend Cloud Run
 resource "google_compute_region_network_endpoint_group" "frontend_neg" {
   name                  = "dynasty-tracker-frontend-neg"
@@ -232,15 +241,43 @@ resource "google_compute_url_map" "frontend_url_map" {
   default_service = google_compute_backend_service.frontend_backend.id
 }
 
-# HTTP target proxy
-resource "google_compute_target_http_proxy" "frontend_http_proxy" {
-  name    = "dynasty-tracker-frontend-http-proxy"
-  url_map = google_compute_url_map.frontend_url_map.id
+# HTTPS redirect URL map
+resource "google_compute_url_map" "https_redirect" {
+  name = "dynasty-tracker-https-redirect"
+
+  default_url_redirect {
+    https_redirect         = true
+    redirect_response_code = "MOVED_PERMANENTLY_DEFAULT"
+    strip_query            = false
+  }
 }
 
-# Global forwarding rule
-resource "google_compute_global_forwarding_rule" "frontend_forwarding_rule" {
-  name                  = "dynasty-tracker-frontend-forwarding-rule"
+# HTTPS target proxy
+resource "google_compute_target_https_proxy" "frontend_https_proxy" {
+  name             = "dynasty-tracker-frontend-https-proxy"
+  url_map          = google_compute_url_map.frontend_url_map.id
+  ssl_certificates = [google_compute_managed_ssl_certificate.frontend_ssl.id]
+}
+
+# HTTP target proxy (for redirect to HTTPS)
+resource "google_compute_target_http_proxy" "frontend_http_proxy" {
+  name    = "dynasty-tracker-http-redirect"
+  url_map = google_compute_url_map.https_redirect.id
+}
+
+# HTTPS forwarding rule
+resource "google_compute_global_forwarding_rule" "frontend_https_forwarding_rule" {
+  name                  = "dynasty-tracker-frontend-https-rule"
+  ip_protocol           = "TCP"
+  load_balancing_scheme = "EXTERNAL"
+  port_range            = "443"
+  target                = google_compute_target_https_proxy.frontend_https_proxy.id
+  ip_address            = google_compute_global_address.frontend_ip.id
+}
+
+# HTTP forwarding rule (redirects to HTTPS)
+resource "google_compute_global_forwarding_rule" "frontend_http_forwarding_rule" {
+  name                  = "dynasty-tracker-frontend-http-rule"
   ip_protocol           = "TCP"
   load_balancing_scheme = "EXTERNAL"
   port_range            = "80"

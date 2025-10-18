@@ -6,19 +6,28 @@ import { dirname, join } from 'path';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
-let historicalData = null;
+let historicalData1QB = null;
+let historicalDataSuperflex = null;
 
 /**
  * Load and parse the historical CSV data
  * Returns an object with dates as keys and player values as nested objects
+ * @param {string} leagueType - Either 'oneQB' or 'superflex'
  */
-export function loadHistoricalData() {
-  if (historicalData) {
-    return historicalData;
+export function loadHistoricalData(leagueType = 'oneQB') {
+  // Check if already loaded
+  const cache = leagueType === 'superflex' ? historicalDataSuperflex : historicalData1QB;
+  if (cache) {
+    return cache;
   }
 
   try {
-    const csvPath = join(__dirname, 'historical_data.csv');
+    // Determine which CSV file to load
+    const csvFileName = leagueType === 'superflex'
+      ? 'historical_data_superflex.csv'
+      : 'historical_data_1qb.csv';
+
+    const csvPath = join(__dirname, csvFileName);
     const fileContent = readFileSync(csvPath, 'utf-8');
 
     // Parse CSV
@@ -30,25 +39,32 @@ export function loadHistoricalData() {
 
     // Transform into a more usable format
     // Structure: { 'YYYY-MM-DD': { 'Player Name': value, ... }, ... }
-    historicalData = {};
+    const parsedData = {};
 
     records.forEach(record => {
       const date = record.Date;
       if (!date) return;
 
-      historicalData[date] = {};
+      parsedData[date] = {};
 
       // For each column (except Date), store the player value
       Object.keys(record).forEach(playerName => {
         if (playerName !== 'Date') {
           const value = parseFloat(record[playerName]);
-          historicalData[date][playerName] = isNaN(value) ? 0 : value;
+          parsedData[date][playerName] = isNaN(value) ? 0 : value;
         }
       });
     });
 
-    console.log(`Loaded historical data for ${Object.keys(historicalData).length} dates`);
-    return historicalData;
+    // Cache the loaded data
+    if (leagueType === 'superflex') {
+      historicalDataSuperflex = parsedData;
+    } else {
+      historicalData1QB = parsedData;
+    }
+
+    console.log(`Loaded ${leagueType} historical data for ${Object.keys(parsedData).length} dates`);
+    return parsedData;
   } catch (error) {
     console.error('Error loading historical data:', error);
     return {};
@@ -57,9 +73,10 @@ export function loadHistoricalData() {
 
 /**
  * Get historical values for a specific player
+ * @param {string} leagueType - Either 'oneQB' or 'superflex'
  */
-export function getPlayerHistory(playerName, startDate = null, endDate = null) {
-  const data = loadHistoricalData();
+export function getPlayerHistory(playerName, startDate = null, endDate = null, leagueType = 'oneQB') {
+  const data = loadHistoricalData(leagueType);
   const history = [];
 
   const dates = Object.keys(data).sort();
@@ -126,9 +143,10 @@ export function matchPickToHistorical(pick, historicalData) {
 /**
  * Calculate historical trade values for a specific trade
  * Returns data points for graphing over time
+ * @param {string} leagueType - Either 'oneQB' or 'superflex'
  */
-export function calculateTradeHistory(trade, sleeperPlayers, startDate = null) {
-  const data = loadHistoricalData();
+export function calculateTradeHistory(trade, sleeperPlayers, startDate = null, leagueType = 'oneQB') {
+  const data = loadHistoricalData(leagueType);
 
   // Get all dates sorted
   const allDates = Object.keys(data).sort();

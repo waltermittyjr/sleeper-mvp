@@ -13,7 +13,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
 const app = express();
-const PORT = process.env.PORT || 3001;
+const PORT = process.env.PORT || 8080;
 const SLEEPER_API_BASE = 'https://api.sleeper.app/v1';
 
 // Ensure data directory exists
@@ -498,7 +498,7 @@ app.get('/api/trades/:trackedTradeId/snapshots', (req, res) => {
 // Get historical trade values over time
 app.post('/api/trades/historical-values', async (req, res) => {
   try {
-    const { trade, sleeperPlayers, startDate } = req.body;
+    const { trade, sleeperPlayers, startDate, leagueType } = req.body;
 
     if (!trade || !sleeperPlayers) {
       return res.status(400).json({
@@ -507,7 +507,10 @@ app.post('/api/trades/historical-values', async (req, res) => {
       });
     }
 
-    const historicalValues = calculateTradeHistory(trade, sleeperPlayers, startDate);
+    // Default to oneQB if not specified
+    const type = leagueType || 'oneQB';
+
+    const historicalValues = calculateTradeHistory(trade, sleeperPlayers, startDate, type);
 
     res.json({
       success: true,

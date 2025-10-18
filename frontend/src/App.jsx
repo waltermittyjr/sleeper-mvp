@@ -22,6 +22,9 @@ function App() {
   const [leagueType, setLeagueType] = useState('oneQB');
   const [historicalData, setHistoricalData] = useState(null);
   const [loadingHistorical, setLoadingHistorical] = useState(false);
+  const [darkMode, setDarkMode] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState('date');
 
   // Fetch players data on mount
   useEffect(() => {
@@ -35,6 +38,51 @@ function App() {
     };
     fetchPlayers();
   }, []);
+
+  // Dark mode effect
+  useEffect(() => {
+    if (darkMode) {
+      document.documentElement.setAttribute('data-theme', 'dark');
+    } else {
+      document.documentElement.setAttribute('data-theme', 'light');
+    }
+  }, [darkMode]);
+
+  const toggleDarkMode = () => {
+    setDarkMode(!darkMode);
+  };
+
+  // Recalculate trade values and refetch historical data when league type changes
+  useEffect(() => {
+    if (showGraph && selectedTrade) {
+      recalculateTradeValue();
+    }
+  }, [leagueType]); // Only run when leagueType changes
+
+  const recalculateTradeValue = async () => {
+    setLoading(true);
+    setLoadingHistorical(true);
+    try {
+      const relevantPlayers = getRelevantPlayers(selectedTrade);
+
+      // Calculate current values with new league type
+      const response = await axios.post(`${API_BASE}/api/trades/calculate-value`, {
+        trade: selectedTrade,
+        sleeperPlayers: relevantPlayers,
+        leagueType: leagueType
+      });
+
+      setTradeValues(response.data);
+
+      // Fetch historical values with new league type
+      fetchHistoricalValues();
+    } catch (err) {
+      setError('Failed to recalculate trade values.');
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleLeagueSubmit = async (e) => {
     e.preventDefault();
@@ -240,7 +288,8 @@ function App() {
       const response = await axios.post(`${API_BASE}/api/trades/historical-values`, {
         trade: selectedTrade,
         sleeperPlayers: players,
-        startDate: startDate
+        startDate: startDate,
+        leagueType: leagueType
       });
 
       if (response.data.success) {
@@ -320,21 +369,124 @@ function App() {
     setSelectedTrade(null);
     setError('');
     setStep(1);
+    setSearchQuery('');
+  };
+
+  // Filter and sort trades
+  const getFilteredAndSortedTrades = () => {
+    let filtered = [...trades];
+
+    // Apply search filter
+    if (searchQuery) {
+      filtered = filtered.filter(trade => {
+        const parties = trade.roster_ids?.map(id => getRosterOwner(id)).join(' ');
+        return parties.toLowerCase().includes(searchQuery.toLowerCase());
+      });
+    }
+
+    // Apply sorting
+    if (sortBy === 'date') {
+      filtered.sort((a, b) => b.status_updated - a.status_updated);
+    }
+
+    return filtered;
+  };
+
+  // Export trade data as JSON
+  const exportTradeData = () => {
+    if (!selectedTrade || !tradeValues) return;
+
+    const exportData = {
+      trade: selectedTrade,
+      values: tradeValues,
+      exportedAt: new Date().toISOString(),
+      leagueInfo: {
+        id: leagueId,
+        name: league?.name
+      }
+    };
+
+    const dataStr = JSON.stringify(exportData, null, 2);
+    const dataBlob = new Blob([dataStr], { type: 'application/json' });
+    const url = URL.createObjectURL(dataBlob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `trade-${selectedTrade.transaction_id}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  // Share trade analysis
+  const shareTradeAnalysis = async () => {
+    if (!selectedTrade || !tradeValues) return;
+
+    const parties = Object.entries(tradeValues.rosterValues)
+      .map(([rosterId, values]) => {
+        const owner = getRosterOwner(Number(rosterId));
+        return `${owner}: ${values.netValue > 0 ? '+' : ''}${values.netValue.toLocaleString()}`;
+      })
+      .join('\n');
+
+    const shareText = `Dynasty Trade Analysis\n\nLeague: ${league?.name}\nDate: ${new Date(selectedTrade.status_updated).toLocaleDateString()}\n\nNet Values:\n${parties}\n\nTracked with Dynasty Trade Tracker`;
+
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: 'Dynasty Trade Analysis',
+          text: shareText
+        });
+      } catch (err) {
+        console.log('Share cancelled or failed:', err);
+      }
+    } else {
+      // Fallback: copy to clipboard
+      navigator.clipboard.writeText(shareText);
+      alert('Trade analysis copied to clipboard!');
+    }
+  };
+
+  const getStepLabel = (stepNum) => {
+    const labels = {
+      1: 'League',
+      2: 'Team',
+      3: 'Trades',
+      4: 'Analysis'
+    };
+    return labels[stepNum];
   };
 
   return (
     <div className="app">
+      {/* Dark Mode Toggle */}
+      <button className="dark-mode-toggle" onClick={toggleDarkMode}>
+        {darkMode ? '☀️' : '🌙'} {darkMode ? 'Light' : 'Dark'}
+      </button>
+
       <header>
         <h1>Dynasty Trade Tracker</h1>
         <p>Track the value of your fantasy football trades over time</p>
       </header>
 
       <main>
+        {/* Progress Indicator */}
+        {step > 1 && (
+          <div className="progress-indicator fade-in">
+            {[1, 2, 3, 4].map(num => (
+              <div key={num} className={`progress-step ${step === num ? 'active' : step > num ? 'completed' : ''}`}>
+                <div className="progress-step-circle">
+                  {step > num ? '✓' : num}
+                </div>
+                <div className="progress-step-label">{getStepLabel(num)}</div>
+              </div>
+            ))}
+          </div>
+        )}
+
         {error && <div className="error">{error}</div>}
 
         {/* Step 1: Enter League ID */}
         {step === 1 && (
-          <div className="step">
+          <div className="step fade-in">
             <h2>Step 1: Enter Your League ID</h2>
             <form onSubmit={handleLeagueSubmit}>
               <input
@@ -345,7 +497,13 @@ function App() {
                 required
               />
               <button type="submit" disabled={loading}>
-                {loading ? 'Loading...' : 'Load League'}
+                {loading ? (
+                  <>
+                    <span className="spinner"></span> Loading...
+                  </>
+                ) : (
+                  'Load League'
+                )}
               </button>
             </form>
           </div>
@@ -384,13 +542,39 @@ function App() {
 
         {/* Step 3: Select a Trade */}
         {step === 3 && (
-          <div className="step">
+          <div className="step fade-in">
             <h2>Step 3: Select a Trade</h2>
+
+            {/* Search and Filter */}
+            {trades.length > 0 && (
+              <div className="search-filter-container">
+                <div className="search-box">
+                  <span className="search-icon">🔍</span>
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search by team name..."
+                  />
+                </div>
+              </div>
+            )}
+
             {trades.length === 0 ? (
-              <p>No trades found for this team.</p>
+              <div className="empty-state">
+                <div className="empty-state-icon">📭</div>
+                <h3>No Trades Found</h3>
+                <p>This team hasn't made any trades yet this season.</p>
+              </div>
+            ) : getFilteredAndSortedTrades().length === 0 ? (
+              <div className="empty-state">
+                <div className="empty-state-icon">🔍</div>
+                <h3>No Matches Found</h3>
+                <p>Try adjusting your search criteria.</p>
+              </div>
             ) : (
               <div className="trade-list">
-                {trades.map((trade) => {
+                {getFilteredAndSortedTrades().map((trade) => {
                   const date = new Date(trade.status_updated);
                   return (
                     <button
@@ -415,7 +599,7 @@ function App() {
 
         {/* Step 4: View Trade Details */}
         {step === 4 && selectedTrade && (
-          <div className="step">
+          <div className="step fade-in">
             <h2>Trade Details</h2>
             <div className="trade-details">
               <div className="trade-meta">
@@ -538,8 +722,12 @@ function App() {
                               <h5>Received:</h5>
                               <ul>
                                 {values.receivedItems.map((item, idx) => (
-                                  <li key={idx}>
-                                    {item.name}: <strong>{item.value.toLocaleString()}</strong>
+                                  <li key={idx} className="tooltip">
+                                    <span>{item.name}</span>
+                                    <strong>{item.value.toLocaleString()}</strong>
+                                    <span className="tooltip-text">
+                                      {item.type === 'player' ? 'Player' : 'Draft Pick'} - KTC Value
+                                    </span>
                                   </li>
                                 ))}
                               </ul>
@@ -550,8 +738,12 @@ function App() {
                               <h5>Gave Away:</h5>
                               <ul>
                                 {values.givenItems.map((item, idx) => (
-                                  <li key={idx}>
-                                    {item.name}: <strong>{item.value.toLocaleString()}</strong>
+                                  <li key={idx} className="tooltip">
+                                    <span>{item.name}</span>
+                                    <strong>{item.value.toLocaleString()}</strong>
+                                    <span className="tooltip-text">
+                                      {item.type === 'player' ? 'Player' : 'Draft Pick'} - KTC Value
+                                    </span>
                                   </li>
                                 ))}
                               </ul>
@@ -566,7 +758,10 @@ function App() {
                   <div className="value-chart">
                     <h4>Value Over Time</h4>
                     {loadingHistorical && (
-                      <p className="chart-loading">Loading historical data...</p>
+                      <div className="chart-loading">
+                        <span className="spinner spinner-large"></span>
+                        <span>Loading historical data...</span>
+                      </div>
                     )}
                     {!loadingHistorical && historicalData && historicalData.length > 0 && (
                       <ResponsiveContainer width="100%" height={400}>
@@ -614,17 +809,49 @@ function App() {
                     onClick={calculateTradeValue}
                     disabled={loading}
                   >
-                    {loading ? 'Calculating...' : 'Calculate Trade Value'}
+                    {loading ? (
+                      <>
+                        <span className="spinner"></span> Calculating...
+                      </>
+                    ) : (
+                      'Calculate Trade Value'
+                    )}
                   </button>
                 )}
                 {showGraph && (
-                  <button
-                    className="track-button"
-                    onClick={trackTrade}
-                    disabled={loading}
-                  >
-                    {loading ? 'Tracking...' : 'Track This Trade'}
-                  </button>
+                  <>
+                    <button
+                      className="track-button"
+                      onClick={trackTrade}
+                      disabled={loading}
+                    >
+                      {loading ? (
+                        <>
+                          <span className="spinner"></span> Tracking...
+                        </>
+                      ) : (
+                        'Track This Trade'
+                      )}
+                    </button>
+
+                    {/* Export and Share */}
+                    <div className="export-share-container">
+                      <button
+                        className="export-button"
+                        onClick={exportTradeData}
+                        disabled={!tradeValues}
+                      >
+                        📥 Export Data
+                      </button>
+                      <button
+                        className="share-button"
+                        onClick={shareTradeAnalysis}
+                        disabled={!tradeValues}
+                      >
+                        📤 Share Analysis
+                      </button>
+                    </div>
+                  </>
                 )}
                 <button className="back-button" onClick={() => setStep(3)}>
                   Back to Trades

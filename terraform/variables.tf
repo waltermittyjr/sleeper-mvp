@@ -26,3 +26,9 @@ variable "max_instances" {
   type        = string
   default     = "10"
 }
+
+variable "domain_name" {
+  description = "Custom domain name for the application"
+  type        = string
+  default     = "dynastytradevaluetracker.com"
+}
